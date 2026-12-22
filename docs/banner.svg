@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320">
+  <rect width="1200" height="320" rx="24" fill="#0a0a0a"/>
+  <text x="600" y="140" font-family="Arial, sans-serif" font-size="84" font-weight="bold" fill="#ffffff" text-anchor="middle">Dialectly</text>
+  <text x="600" y="200" font-family="Arial, sans-serif" font-size="30" fill="#a3a3a3" text-anchor="middle">One backend API. Every format.</text>
+  <text x="600" y="255" font-family="Arial, sans-serif" font-size="24" fill="#737373" text-anchor="middle">OpenAI  ⇄  Anthropic  ⇄  Custom JSON   ·   Model Aliases   ·   Streaming   ·   Tools</text>
+</svg>
