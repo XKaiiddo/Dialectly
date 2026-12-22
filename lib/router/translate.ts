@@ -9,7 +9,9 @@ export interface RouterConfig {
   url: string; // base URL, e.g. https://api.openai.com/v1 or https://api.anthropic.com
   key: string;
   model?: string; // force this model upstream (optional)
-  modelMap?: Record<string, string>; // client alias -> real backend model
+  modelMap?: Record<string, string>; // client alias -> real backend model (wildcards: "claude-*")
+  clientKey?: string; // key the client presented (for ROUTER_CLIENT_KEYS gate)
+  fallbackModels?: string[]; // tried in order if the backend model fails
   extraHeaders?: Record<string, string>;
   timeoutMs?: number;
   retries?: number;

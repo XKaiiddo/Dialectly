@@ -18,6 +18,15 @@ import {
 } from "./translate";
 
 type AnyObj = Record<string, any>;
+
+/** In-memory usage stats (per server instance). */
+export const stats = {
+  startedAt: new Date().toISOString(),
+  total: 0, ok: 0, errors: 0, fallbacksUsed: 0,
+  byAlias: {} as Record<string, number>,
+  byUpstreamType: {} as Record<string, number>,
+};
+let keyCursor = 0;
 export type ClientFormat = "openai" | "anthropic";
 
 export function configFromRequest(req: Request): RouterConfig {
@@ -30,12 +39,40 @@ export function configFromRequest(req: Request): RouterConfig {
   return {
     type,
     url: (h.get("x-router-upstream-url") || process.env.ROUTER_UPSTREAM_URL || defaultUrl(type)).replace(/\/$/, ""),
-    key: h.get("x-router-upstream-key") || process.env.ROUTER_UPSTREAM_KEY || clientKey,
+    key: pickKey(h.get("x-router-upstream-keys") || process.env.ROUTER_UPSTREAM_KEYS)
+      || h.get("x-router-upstream-key") || process.env.ROUTER_UPSTREAM_KEY || clientKey,
+    clientKey,
+    fallbackModels: splitList(h.get("x-router-fallback-models") || process.env.ROUTER_FALLBACK_MODELS),
     model: h.get("x-router-model") || process.env.ROUTER_UPSTREAM_MODEL || undefined,
     modelMap: parseModelMap(h.get("x-router-model-map") || process.env.ROUTER_MODEL_MAP),
     timeoutMs: Number(h.get("x-router-timeout-ms") || 120000),
     retries: Number(h.get("x-router-retries") || 1),
   };
+}
+
+const splitList = (raw?: string | null) =>
+  (raw ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+
+/** Round-robin across multiple upstream keys (rate-limit friendly). */
+function pickKey(raw?: string | null): string {
+  const keys = splitList(raw);
+  if (!keys.length) return "";
+  return keys[keyCursor++ % keys.length];
+}
+
+/** Exact alias first, then wildcard aliases like "claude-*" or "anthropic/*". */
+export function resolveAlias(map: Record<string, string>, clientModel: string): string | undefined {
+  if (map[clientModel]) return map[clientModel];
+  for (const [pattern, backend] of Object.entries(map)) {
+    if (pattern.endsWith("*") && clientModel.startsWith(pattern.slice(0, -1))) return backend;
+  }
+  return undefined;
+}
+
+/** Optional client key gate: set ROUTER_CLIENT_KEYS=key1,key2 on the server. */
+export function clientKeyAllowed(cfg: RouterConfig): boolean {
+  const allowed = splitList(process.env.ROUTER_CLIENT_KEYS);
+  return !allowed.length || allowed.includes(cfg.clientKey ?? "");
 }
 
 export function parseModelMap(raw?: string | null): Record<string, string> {
@@ -82,10 +119,15 @@ async function callUpstream(cfg: RouterConfig, body: AnyObj): Promise<Response> 
 
 /** Convert client request to upstream shape, call, convert response back. */
 export async function route(client: ClientFormat, reqBody: AnyObj, cfg: RouterConfig): Promise<Response> {
+  if (!clientKeyAllowed(cfg))
+    return errorResponse(client, 401, "Invalid or missing client API key.");
+  stats.total++;
   const clientModel = reqBody.model || "default";
+  stats.byAlias[clientModel] = (stats.byAlias[clientModel] ?? 0) + 1;
+  stats.byUpstreamType[cfg.type] = (stats.byUpstreamType[cfg.type] ?? 0) + 1;
   // Model alias: client calls any custom name (e.g. "anthropic/claude-5"),
   // upstream receives the real backend model (e.g. "deepseek/deepseek-v4.1-flash-1214-free").
-  const model = cfg.model || cfg.modelMap?.[clientModel] || clientModel;
+  const model = cfg.model || resolveAlias(cfg.modelMap ?? {}, clientModel) || clientModel;
   let upstreamBody: AnyObj;
   if (cfg.type === "custom") {
     const oai = client === "openai" ? reqBody : anthropicToOpenai(reqBody);
@@ -101,11 +143,29 @@ export async function route(client: ClientFormat, reqBody: AnyObj, cfg: RouterCo
   const wantStream = !!reqBody.stream && cfg.type !== "custom";
   if (!wantStream) upstreamBody.stream = false;
 
-  const upstream = await callUpstream(cfg, upstreamBody);
-  if (!upstream.ok) {
-    const text = await upstream.text();
-    return errorResponse(client, upstream.status, `Upstream error: ${text.slice(0, 500)}`);
+  // Fallback chain: if the backend model fails, try the next model
+  // (same upstream) before giving up. Client still sees its alias.
+  const candidates = [model, ...(cfg.fallbackModels ?? []).filter((m) => m !== model)];
+  let upstream: Response | null = null;
+  let lastText = "";
+  let lastStatus = 502;
+  for (let i = 0; i < candidates.length; i++) {
+    upstreamBody.model = candidates[i];
+    try {
+      const res = await callUpstream(cfg, upstreamBody);
+      if (res.ok) { upstream = res; if (i > 0) stats.fallbacksUsed++; break; }
+      lastStatus = res.status;
+      lastText = await res.text();
+    } catch (e) {
+      lastStatus = 502;
+      lastText = e instanceof Error ? e.message : String(e);
+    }
   }
+  if (!upstream) {
+    stats.errors++;
+    return errorResponse(client, lastStatus, `Upstream error: ${lastText.slice(0, 500)}`);
+  }
+  stats.ok++;
 
   if (wantStream && upstream.body) {
     const sameFormat =

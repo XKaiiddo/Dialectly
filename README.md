@@ -46,7 +46,10 @@ sees the backend name. Set aliases per request or once on the server:
 -H 'x-router-model-map: {"anthropic/claude-5":"deepseek/deepseek-v4.1-flash-1214-free"}'
 
 # or server-side (env) — clients then just call the alias
-ROUTER_MODEL_MAP={"anthropic/claude-5":"deepseek/deepseek-v4.1-flash-1214-free"}
+ROUTER_MODEL_MAP={"anthropic/claude-5":"deepseek/deepseek-v4.1-flash-1214-free","claude-*":"deepseek/deepseek-v4.1-flash-1214-free"}
+ROUTER_FALLBACK_MODELS=qwen/qwen3-coder:free,meta-llama/llama-3.3-70b-instruct:free
+ROUTER_UPSTREAM_KEYS=key-one,key-two,key-three
+ROUTER_CLIENT_KEYS=my-secret-client-key
 ```
 
 `GET /api/v1/models` lists your aliases, so agents that auto-discover
@@ -64,6 +67,14 @@ models see exactly the names you chose.
 - 🖥️ **Dashboard** — shadcn/ui playground: pick upstream, pick client
   format, set alias, test live, copy a ready curl command
 - 🔑 **Keys stay yours** — upstream key via header or server env, never saved
+- 🃏 **Wildcard aliases** — one rule covers a family: `"claude-*"` or `"anthropic/*"`
+- 🛟 **Fallback models** — backend model down? Dialectly silently tries the
+  next model; your agent still sees only its alias
+- 🔄 **Multi-key rotation** — several upstream keys, round-robin, so one
+  key's rate limit doesn't stop you
+- 🚪 **Client key gate** — lock your deployment: only your keys may call it
+- 📊 **Live stats** — `GET /api/stats`: totals, per-alias and per-upstream
+  counts, fallbacks used
 
 ## Endpoints
 
@@ -73,6 +84,7 @@ models see exactly the names you chose.
 | POST | `/api/v1/messages` | Anthropic |
 | GET | `/api/v1/models` | OpenAI (lists your aliases) |
 | GET | `/api/health` | — |
+| GET | `/api/stats` | usage counters (per instance) |
 
 **Base URLs for SDKs:** OpenAI SDK → `https://your-deployment/api/v1` ·
 Anthropic SDK → `https://your-deployment/api`
@@ -110,6 +122,8 @@ curl https://your-deployment/api/v1/chat/completions \
 | `x-router-model` | force one upstream model for every request (optional) |
 | `x-router-timeout-ms` | upstream timeout (default 120000) |
 | `x-router-retries` | retries on 5xx (default 1) |
+| `x-router-fallback-models` | comma list, tried in order if the backend model fails |
+| `x-router-upstream-keys` | comma list of upstream keys, round-robin |
 
 Or once, server-side via env — clients then need **no router headers at
 all**, they just use the base URL like the real OpenAI/Anthropic API:
@@ -118,7 +132,10 @@ all**, they just use the base URL like the real OpenAI/Anthropic API:
 ROUTER_UPSTREAM_TYPE=openai
 ROUTER_UPSTREAM_URL=https://openrouter.ai/api/v1
 ROUTER_UPSTREAM_KEY=your-key
-ROUTER_MODEL_MAP={"anthropic/claude-5":"deepseek/deepseek-v4.1-flash-1214-free"}
+ROUTER_MODEL_MAP={"anthropic/claude-5":"deepseek/deepseek-v4.1-flash-1214-free","claude-*":"deepseek/deepseek-v4.1-flash-1214-free"}
+ROUTER_FALLBACK_MODELS=qwen/qwen3-coder:free,meta-llama/llama-3.3-70b-instruct:free
+ROUTER_UPSTREAM_KEYS=key-one,key-two,key-three
+ROUTER_CLIENT_KEYS=my-secret-client-key
 ```
 
 ## Use with agents / SDKs
