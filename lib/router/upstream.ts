@@ -167,7 +167,10 @@ export async function route(client: ClientFormat, reqBody: AnyObj, cfg: RouterCo
   }
   stats.ok++;
 
-  if (wantStream && upstream.body) {
+  // Upstream sometimes answers a stream request with plain JSON
+  // (rate-limit / error body). Surface it properly instead of an empty stream.
+  const upstreamIsSse = (upstream.headers.get("content-type") ?? "").includes("text/event-stream");
+  if (wantStream && upstream.body && upstreamIsSse) {
     const sameFormat =
       (client === "openai" && cfg.type === "openai") ||
       (client === "anthropic" && cfg.type === "anthropic");
@@ -181,6 +184,11 @@ export async function route(client: ClientFormat, reqBody: AnyObj, cfg: RouterCo
   }
 
   const data = await upstream.json().catch(() => ({}));
+  if (data?.error) {
+    stats.errors++;
+    const msg = typeof data.error === "string" ? data.error : data.error.message ?? JSON.stringify(data.error);
+    return errorResponse(client, 502, `Upstream error: ${msg}`);
+  }
   let out: AnyObj;
   if (cfg.type === "custom") {
     const text = customResponseText(data);
